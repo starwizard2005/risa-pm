@@ -12,7 +12,7 @@ let pass = 0, fail = 0;
 async function test(name, fn) { try { await fn(); pass++; console.log('  ✓', name); } catch (e) { fail++; console.log('  ✗', name, '\n     ', e.message); } }
 
 // Fake LLM servers capture requests and replay scripted responses.
-function fakeServer(handler) { return new Promise(res => { const reqs = []; const s = http.createServer((req, r) => { let b = ''; req.on('data', c => b += c); req.on('end', () => { const body = JSON.parse(b || '{}'); reqs.push({ url: req.url, headers: req.headers, body }); const out = handler(body, reqs.length, req); r.writeHead(out.status || 200, { 'content-type': 'application/json' }); r.end(JSON.stringify(out.json)); }); }); s.listen(0, () => res({ server: s, reqs, url: `http://127.0.0.1:${s.address().port}` })); }); }
+function fakeServer(handler) { return new Promise(res => { const reqs = []; const s = http.createServer((req, r) => { let b = ''; req.on('data', c => b += c); req.on('end', () => { const body = JSON.parse(b || '{}'); reqs.push({ url: req.url, headers: req.headers, body }); const out = handler(body, reqs.length, req); if (out.hang) return; r.writeHead(out.status || 200, { 'content-type': 'application/json' }); r.end(JSON.stringify(out.json)); }); }); s.listen(0, () => res({ server: s, reqs, url: `http://127.0.0.1:${s.address().port}` })); }); }
 
 (async () => {
   console.log('Seeding original dataset...'); await db.init({ force: true });
@@ -95,6 +95,16 @@ function fakeServer(handler) { return new Promise(res => { const reqs = []; cons
     assert.strictEqual(r.text, 'fallback ok'); const fb = g3.reqs.find(q => !q.url.includes('busy-model'));
     const echoed = fb.body.contents.find(c => c.role === 'model'); assert.strictEqual(echoed.parts[0].thoughtSignature, 'skip_thought_signature_validator');
     g3.server.close(); process.env.GEMINI_MODEL = 'gemini-test';
+    delete require.cache[require.resolve('../server/copilot/llm')]; delete require.cache[require.resolve('../server/copilot/agent')];
+  });
+  await test('gemini: a hanging model times out and the next model answers', async () => {
+    process.env.LLM_TIMEOUT_MS = '300';
+    const g4 = await fakeServer((b, n, req) => req.url.includes('hang-model') ? { hang: true } : { json: { candidates: [{ content: { role: 'model', parts: [{ text: 'fast model ok' }] } }] } });
+    process.env.GEMINI_API_BASE = g4.url; process.env.GEMINI_MODEL = 'hang-model';
+    delete require.cache[require.resolve('../server/copilot/llm')]; delete require.cache[require.resolve('../server/copilot/agent')];
+    const t0 = Date.now(); const r = await require('../server/copilot/agent').ask({ message: 'x', asOf: '2025-04-20' });
+    assert.strictEqual(r.text, 'fast model ok'); assert.ok(Date.now() - t0 < 5000);
+    g4.server.closeAllConnections && g4.server.closeAllConnections(); g4.server.close(); delete process.env.LLM_TIMEOUT_MS; process.env.GEMINI_MODEL = 'gemini-test';
     delete require.cache[require.resolve('../server/copilot/llm')]; delete require.cache[require.resolve('../server/copilot/agent')];
   });
   await test('gemini: follow-up keeps conversation history', async () => { process.env.GEMINI_API_BASE = g.url; await agent.ask({ threadId: ga.thread_id, message: 'And how does that compare with the goal?', asOf: '2025-03-15' }); const last = g.reqs[g.reqs.length - 1].body; const texts = last.contents.filter(c => c.role === 'user').map(c => (c.parts[0] || {}).text).filter(Boolean); assert.ok(texts.includes('How many registrations so far?')); assert.ok(texts.includes('And how does that compare with the goal?')); });
