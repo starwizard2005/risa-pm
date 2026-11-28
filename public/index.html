@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CampusFest Growth Center</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="/vendor/chart.umd.js"></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand"><div class="logo">CF</div><div>CampusFest Growth Center<small>Attendee growth command center</small></div></div>
+      <div class="asof">
+        <label for="asof">Data as of (end of day IST)</label>
+        <input type="date" id="asof" />
+        <button class="chip-btn" data-jump="2025-02-28">28 Feb</button>
+        <button class="chip-btn" data-jump="2025-03-15">15 Mar</button>
+        <button class="chip-btn" data-jump="2025-04-11">Event eve</button>
+        <button class="chip-btn" data-jump="2025-04-20">Final</button>
+      </div>
+      <span class="phase" id="phase"></span>
+      <div class="spacer"></div>
+      <span class="llm-pill" id="llmPill"></span>
+      <button class="copilot-toggle" id="cpToggle">AI Analyst</button>
+    </header>
+    <nav class="sidenav" id="nav">
+      <button data-view="overview" class="active">Overview</button>
+      <button data-view="campaigns">Campaigns</button>
+      <button data-view="diagnose">Diagnose</button>
+      <button data-view="decide">Decide</button>
+      <button data-view="execute">Execute</button>
+      <div class="sep"></div>
+      <button data-view="plan">Plan 2027 (Bengaluru)</button>
+      <button data-view="data">Data &amp; settings</button>
+      <div class="sep"></div>
+      <div class="foot">CampusFest 2025 records are synthetic (provided dataset). 2027 plan values are model assumptions.</div>
+    </nav>
+    <main id="main"></main>
+    <aside class="copilot" id="copilot">
+      <div class="cp-head">
+        <h3>AI Growth Analyst</h3>
+        <select id="cpThreads" class="inp" title="Conversation history"></select>
+        <button class="btn sm" id="cpNew">New chat</button>
+      </div>
+      <div class="cp-body" id="cpBody"></div>
+      <div class="cp-suggest" id="cpSuggest"></div>
+      <div class="cp-input">
+        <textarea id="cpText" placeholder="Ask about performance, bottlenecks, budget, what to scale or stop... (Enter to send)"></textarea>
+        <div class="row"><span id="cpCtx"></span><button class="btn primary sm" id="cpSend">Send</button></div>
+      </div>
+    </aside>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
