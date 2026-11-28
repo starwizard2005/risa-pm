@@ -252,7 +252,7 @@ npm test                # 40 end-to-end tests (WARNING: reseeds the database)
 - **Follow-ups:** threads persist in Postgres. The last 16 turns are replayed to the model, and the history dropdown reopens old threads.
 - **Transparency:** every answer has an expandable "Evidence" panel showing each tool call, its arguments and its raw result.
 
-**Demo workflow (record this for the submission):**
+**Demo workflow (try this on the app --> hopefully should work lol):**
 1. Set the date to **15 Mar 2025**. Overview shows a critical alert: registrations projected at 2,368 vs the 3,200 goal.
 2. Ask *"Are we on track for the visitor goal? What's the gap?"* → forecast vs goal, with assumptions labelled.
 3. Follow up with *"Which campaign is the biggest drag, and what should we do with its budget?"* → Creator Partners: STOP (trailing CPR 2.2× portfolio, 9.4% cancellations); reallocation to Ambassadors, College, Organic and Community within caps.
