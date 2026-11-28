@@ -83,6 +83,20 @@ function fakeServer(handler) { return new Promise(res => { const reqs = []; cons
   });
   await test('gemini: model fallback on 404', async () => { const g2 = await fakeServer((b, n, req) => req.url.includes('bad-model') ? { status: 404, json: { error: { message: 'models/bad-model is not found' } } } : { json: { candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] } }] } });
     process.env.GEMINI_API_BASE = g2.url; process.env.GEMINI_MODEL = 'bad-model'; delete require.cache[require.resolve('../server/copilot/llm')]; const l2 = require('../server/copilot/llm'); const r = await l2.chat({ system: 's', messages: [{ role: 'user', text: 'hi' }], tools: [] }); assert.strictEqual(r.text, 'ok'); assert.notStrictEqual(r.model, 'bad-model'); g2.server.close(); });
+  await test('gemini: overloaded model (503) falls back to the next model with bypass signature', async () => {
+    process.env.LLM_RETRY_MS = '10';
+    const g3 = await fakeServer((b, n, req) => {
+      if (req.url.includes('busy-model')) return n === 1 ? { json: { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'calculate', args: { expression: '1+1' } }, thoughtSignature: 'SIG_BUSY' }] } }] } } : { status: 503, json: { error: { message: 'This model is currently experiencing high demand.' } } };
+      return { json: { candidates: [{ content: { role: 'model', parts: [{ text: 'fallback ok' }] } }] } };
+    });
+    process.env.GEMINI_API_BASE = g3.url; process.env.GEMINI_MODEL = 'busy-model';
+    delete require.cache[require.resolve('../server/copilot/llm')]; delete require.cache[require.resolve('../server/copilot/agent')];
+    const ag = require('../server/copilot/agent'); const r = await ag.ask({ message: 'x', asOf: '2025-04-20' });
+    assert.strictEqual(r.text, 'fallback ok'); const fb = g3.reqs.find(q => !q.url.includes('busy-model'));
+    const echoed = fb.body.contents.find(c => c.role === 'model'); assert.strictEqual(echoed.parts[0].thoughtSignature, 'skip_thought_signature_validator');
+    g3.server.close(); process.env.GEMINI_MODEL = 'gemini-test';
+    delete require.cache[require.resolve('../server/copilot/llm')]; delete require.cache[require.resolve('../server/copilot/agent')];
+  });
   await test('gemini: follow-up keeps conversation history', async () => { process.env.GEMINI_API_BASE = g.url; await agent.ask({ threadId: ga.thread_id, message: 'And how does that compare with the goal?', asOf: '2025-03-15' }); const last = g.reqs[g.reqs.length - 1].body; const texts = last.contents.filter(c => c.role === 'user').map(c => (c.parts[0] || {}).text).filter(Boolean); assert.ok(texts.includes('How many registrations so far?')); assert.ok(texts.includes('And how does that compare with the goal?')); });
   g.server.close();
   // Anthropic
