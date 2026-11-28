@@ -210,7 +210,7 @@ npm install
 cp .env.example .env    # set DATABASE_URL and GEMINI_API_KEY (or export them)
 # local Postgres example: DATABASE_URL=postgres://postgres@localhost:5432/growth
 npm start               # http://localhost:3000; the first request seeds the original dataset automatically
-npm test                # 38 end-to-end tests (WARNING: reseeds the database)
+npm test                # 39 end-to-end tests (WARNING: reseeds the database)
 ```
 
 **Free cloud deploy (recommended: Supabase + Render):**
@@ -266,13 +266,13 @@ See [`EVAL.md`](EVAL.md) for 25 test questions with expected answers, including 
 
 ## 8. Testing and verification
 
-`npm test` runs **38 end-to-end tests** against a real Postgres. All pass.
+`npm test` runs **39 end-to-end tests** against a real Postgres. All pass.
 - **Data correctness:** exact totals, status mix, visitors per campaign and per day, duplicates removed, target-version switch on 15 Mar, no leakage on event eve, day-1-only snapshot. Each figure was cross-checked against an independent pandas computation.
 - **Rules:** final STOP/SCALE signals; thin evidence never produces STOP; reallocation respects caps; editing thresholds changes decisions.
 - **Changed data:** a new spend row updates totals and campaign CPR and doesn't leak into earlier dates; editing a target changes attainment; un-verifying a check-in removes the visitor; campaign status persists.
 - **Tasks and validation:** CRUD, and bad input is rejected.
 - **Tools:** SQL is read-only (DELETE, multi-statement and data-modifying CTEs all blocked); calculate is exact and sandboxed; as-of is honoured; propose_action validates and stays pending.
-- **LLM adapters, against local fake servers for Gemini, Anthropic and OpenAI:** request shapes (system prompt, tool schemas without unsupported keys, Gemini thought-signature echo, functionResponse / tool_result / tool messages), the multi-step loop, model fallback on 404, follow-up history, error handling.
+- **LLM adapters, against local fake servers for Gemini, Anthropic and OpenAI:** request shapes (system prompt, tool schemas without unsupported keys, Gemini thought-signature echo, functionResponse / tool_result / tool messages), the multi-step loop, model fallback on 404 and on 503 "high demand" overloads, follow-up history, error handling.
 - **Planning model:** the JS port equals the Python model; the 2025 replay equals 2,050.
 
 Performance: a snapshot takes ~110 ms (the planner is forced into hash joins for analytics CTEs; tables are `ANALYZE`d after load).
