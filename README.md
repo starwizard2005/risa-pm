@@ -5,7 +5,7 @@
 | Deliverable | Where |
 |---|---|
 | 3-slide strategy PDF | `RISA_Growth_APM_Achyuth_Warrier_Strategy.pdf` |
-| Working product (dashboard, campaign and task management, embedded AI analyst) | this repo; live link: **`<add your deployed URL here>`** |
+| Working product (dashboard, campaign and task management, embedded AI analyst) | this repo; live link: **`(https://campusfest-growth-centre-eduf.onrender.com)`** |
 | Research, assumptions, calculations, framework, setup, tools, limitations | this README |
 | Chatbot test bank with expected answers | [`EVAL.md`](EVAL.md) |
 | Planning model (Python, reproducible) | `model/model.py`, `model/final_model.py` |
