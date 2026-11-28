@@ -14,7 +14,15 @@ let geminiModelInUse = null;
 
 async function post(url, headers, body, { retries = 2 } = {}) {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    let res;
+    try {
+      res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(Number(process.env.LLM_TIMEOUT_MS || 35000)) });
+    } catch (e) {
+      const err = new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? `LLM request timed out after ${Math.round(Number(process.env.LLM_TIMEOUT_MS || 35000) / 1000)}s` : `LLM network error: ${e.message}`);
+      err.status = e.name === 'TimeoutError' || e.name === 'AbortError' ? 504 : 0;
+      if (attempt < retries && err.status !== 504) { await new Promise(r => setTimeout(r, 1000)); continue; }
+      throw err; // a timed-out model is skipped (no retry) and the next model is tried
+    }
     const txt = await res.text(); let json; try { json = JSON.parse(txt); } catch (_) { json = null; }
     if (res.ok) return json;
     const err = new Error(`LLM HTTP ${res.status}: ${(json && (json.error?.message || json.message)) || txt.slice(0, 300)}`); err.status = res.status;
@@ -53,7 +61,9 @@ async function gemini({ system, messages, tools }) {
   const decl = tools && tools.length ? { tools: [{ functionDeclarations: tools.map(t => { const ps = toGeminiSchema(t.parameters); return { name: t.name, description: t.description, ...(ps && ps.properties ? { parameters: ps } : {}) }; }) }], toolConfig: { functionCallingConfig: { mode: 'AUTO' } } } : {};
   const models = geminiModelInUse ? [geminiModelInUse, ...GEMINI_MODELS.filter(m => m !== geminiModelInUse)] : GEMINI_MODELS;
   let lastErr; const tried = [];
+  const deadline = Date.now() + Number(process.env.LLM_STEP_BUDGET_MS || 75000);
   for (const model of models) {
+    if (Date.now() > deadline) { tried.push('stopped: time budget used'); break; }
     const body = { systemInstruction: { parts: [{ text: system }] }, contents: buildContents(model), generationConfig: { temperature: 0.2, maxOutputTokens: 4096 }, ...decl };
     try {
       const json = await post(`${(process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/$/, '')}/v1beta/models/${model}:generateContent`, { 'x-goog-api-key': key }, body, { retries: 1 });

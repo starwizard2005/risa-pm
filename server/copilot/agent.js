@@ -57,7 +57,9 @@ async function ask({ threadId, message, asOf }) {
   const messages = [...history, { role: 'user', text: message }];
   const trace = []; let final = ''; let model = null;
   try {
+    const started = Date.now(); const BUDGET = Number(process.env.ANSWER_BUDGET_MS || 110000);
     for (let step = 0; step < MAX_STEPS; step++) {
+      if (Date.now() - started > BUDGET) { final = `The AI provider is responding very slowly right now, so I stopped after ${Math.round((Date.now() - started) / 1000)}s. ` + (trace.length ? `I did retrieve data (${trace.map(t => t.tool).join(', ')}) - expand Evidence below. ` : '') + 'Please ask again in a minute.'; break; }
       const res = await llm.chat({ system, messages, tools: T.TOOL_DEFS }); model = res.model || model;
       messages.push(res.assistantMessage);
       if (!res.toolCalls.length) { final = res.text; break; }
