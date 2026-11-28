@@ -5,7 +5,11 @@
 // `raw` keeps the provider's exact assistant payload so it can be echoed back verbatim (Gemini thought signatures).
 
 let PROVIDER = (process.env.LLM_PROVIDER || (process.env.GEMINI_API_KEY ? 'gemini' : process.env.ANTHROPIC_API_KEY ? 'anthropic' : process.env.OPENAI_API_KEY ? 'openai' : 'none')).toLowerCase();
-const GEMINI_MODELS = [process.env.GEMINI_MODEL, 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-2.5-flash'].filter(Boolean);
+const GEMINI_MODELS = [...new Set([process.env.GEMINI_MODEL, 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest'].filter(Boolean))];
+const TRANSIENT = s => s === 429 || s === 500 || s === 502 || s === 503 || s === 504;
+// Gemini thought signatures are model-specific. When a turn produced by one model is replayed to a fallback model,
+// replace its signatures with Google's documented bypass value so validation doesn't reject the history.
+const SKIP_SIG = 'skip_thought_signature_validator';
 let geminiModelInUse = null;
 
 async function post(url, headers, body, { retries = 2 } = {}) {
@@ -14,7 +18,7 @@ async function post(url, headers, body, { retries = 2 } = {}) {
     const txt = await res.text(); let json; try { json = JSON.parse(txt); } catch (_) { json = null; }
     if (res.ok) return json;
     const err = new Error(`LLM HTTP ${res.status}: ${(json && (json.error?.message || json.message)) || txt.slice(0, 300)}`); err.status = res.status;
-    if ((res.status === 429 || res.status >= 500) && attempt < retries) { await new Promise(r => setTimeout(r, 1500 * (attempt + 1) ** 2)); continue; }
+    if (TRANSIENT(res.status) && attempt < retries) { await new Promise(r => setTimeout(r, Number(process.env.LLM_RETRY_MS || 2500) * (attempt + 1))); continue; }
     throw err;
   }
 }
@@ -32,28 +36,42 @@ function toGeminiSchema(s) {
 }
 async function gemini({ system, messages, tools }) {
   const key = process.env.GEMINI_API_KEY; if (!key) throw new Error('GEMINI_API_KEY is not set');
-  const contents = [];
-  for (const m of messages) {
-    if (m.role === 'user') contents.push({ role: 'user', parts: [{ text: m.text }] });
-    else if (m.role === 'assistant') contents.push(m.raw && m.raw.provider === 'gemini' ? m.raw.content : { role: 'model', parts: [{ text: m.text || '' }] });
-    else if (m.role === 'tool') contents.push({ role: 'user', parts: m.results.map(r => ({ functionResponse: { ...(r.id && !String(r.id).startsWith('g_') ? { id: r.id } : {}), name: r.name, response: { result: r.content } } })) });
-  }
-  const body = { systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { temperature: 0.2, maxOutputTokens: 4096 } };
-  if (tools && tools.length) { body.tools = [{ functionDeclarations: tools.map(t => { const ps = toGeminiSchema(t.parameters); return { name: t.name, description: t.description, ...(ps && ps.properties ? { parameters: ps } : {}) }; }) }]; body.toolConfig = { functionCallingConfig: { mode: 'AUTO' } }; }
+  const buildContents = model => {
+    const contents = [];
+    for (const m of messages) {
+      if (m.role === 'user') contents.push({ role: 'user', parts: [{ text: m.text }] });
+      else if (m.role === 'assistant') {
+        if (m.raw && m.raw.provider === 'gemini') {
+          const same = m.raw.model === model;
+          contents.push(same ? m.raw.content : { role: 'model', parts: m.raw.content.parts.filter(p => !p.thought).map(p => (p.thoughtSignature || p.functionCall ? { ...p, thoughtSignature: SKIP_SIG } : p)) });
+        } else contents.push({ role: 'model', parts: [{ text: m.text || '' }] });
+      }
+      else if (m.role === 'tool') contents.push({ role: 'user', parts: m.results.map(r => ({ functionResponse: { ...(r.id && !String(r.id).startsWith('g_') ? { id: r.id } : {}), name: r.name, response: { result: r.content } } })) });
+    }
+    return contents;
+  };
+  const decl = tools && tools.length ? { tools: [{ functionDeclarations: tools.map(t => { const ps = toGeminiSchema(t.parameters); return { name: t.name, description: t.description, ...(ps && ps.properties ? { parameters: ps } : {}) }; }) }], toolConfig: { functionCallingConfig: { mode: 'AUTO' } } } : {};
   const models = geminiModelInUse ? [geminiModelInUse, ...GEMINI_MODELS.filter(m => m !== geminiModelInUse)] : GEMINI_MODELS;
-  let lastErr;
+  let lastErr; const tried = [];
   for (const model of models) {
+    const body = { systemInstruction: { parts: [{ text: system }] }, contents: buildContents(model), generationConfig: { temperature: 0.2, maxOutputTokens: 4096 }, ...decl };
     try {
-      const json = await post(`${(process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/$/, '')}/v1beta/models/${model}:generateContent`, { 'x-goog-api-key': key }, body);
+      const json = await post(`${(process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/$/, '')}/v1beta/models/${model}:generateContent`, { 'x-goog-api-key': key }, body, { retries: 1 });
       geminiModelInUse = model;
       const cand = (json.candidates || [])[0];
-      if (!cand || !cand.content) { const why = cand?.finishReason || json.promptFeedback?.blockReason || 'empty response'; return { text: `(The model returned no content: ${why}.)`, toolCalls: [], assistantMessage: { role: 'assistant', text: '' } }; }
+      if (!cand || !cand.content) { const why = cand?.finishReason || json.promptFeedback?.blockReason || 'empty response'; return { text: `(The model returned no content: ${why}.)`, toolCalls: [], model, assistantMessage: { role: 'assistant', text: '' } }; }
       const parts = cand.content.parts || [];
       const toolCalls = parts.filter(p => p.functionCall).map((p, i) => ({ id: p.functionCall.id || `g_${Date.now()}_${i}`, name: p.functionCall.name, args: p.functionCall.args || {} }));
       const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join('');
-      return { text, toolCalls, model, assistantMessage: { role: 'assistant', text, toolCalls, raw: { provider: 'gemini', content: { role: 'model', parts } } } };
-    } catch (e) { lastErr = e; if (e.status === 404 || (e.status === 400 && /model/i.test(e.message) && /not (found|supported)/i.test(e.message))) continue; throw e; }
+      return { text, toolCalls, model, assistantMessage: { role: 'assistant', text, toolCalls, raw: { provider: 'gemini', model, content: { role: 'model', parts } } } };
+    } catch (e) {
+      lastErr = e; tried.push(`${model}: ${e.status || 'network'}`);
+      const missingModel = e.status === 404 || (e.status === 400 && /model/i.test(e.message) && /not (found|supported)/i.test(e.message));
+      if (missingModel || TRANSIENT(e.status) || !e.status) continue; // overloaded / rate-limited / unknown model -> try the next free model
+      throw e;
+    }
   }
+  if (lastErr) lastErr.message += ` (tried ${tried.join(', ')})`;
   throw lastErr;
 }
 
